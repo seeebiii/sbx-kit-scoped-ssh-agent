@@ -1,0 +1,108 @@
+# syntax=docker/sandbox-kit:3
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
+schemaVersion: "3"
+kind: mixin
+displayName: Scoped ssh-agent, one per setup, relayed over TLS
+description: >-
+  Gives each sandbox setup its own scoped ssh-agent on the host that holds
+  only the keys of this setup. ssh in the sandbox uses it through a TLS relay
+  that accepts only this setup's client certificate.
+version: "0.1.0"
+
+args:
+  hostPort:
+    required: true
+    pattern: '^[0-9]{4,5}$'
+    description: Host loopback port where socat serves this setup's ssh-agent over TLS
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          - host.docker.internal:${{ kit.args.hostPort }}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      files:
+        - path: /usr/local/share/sbx-scoped-ssh-agent/relay.py
+          mode: "0755"
+          description: Unix socket to TLS relay for the ssh-agent protocol
+          content: |
+            import asyncio
+            import os
+            import ssl
+            import sys
+
+            SOCKET = sys.argv[1]
+            HOST = sys.argv[2]
+            PORT = int(sys.argv[3])
+            TLS = sys.argv[4]
+
+
+            # Loaded per connection, so certificates the host script renews work without a restart.
+            def tls_context():
+                context = ssl.create_default_context(cafile=f'{TLS}/server.crt')
+                # The pinned self-signed certificate replaces the name check.
+                context.check_hostname = False
+                context.load_cert_chain(f'{TLS}/client.crt', f'{TLS}/client.key')
+                return context
+
+
+            async def pipe(reader, writer):
+                try:
+                    while data := await reader.read(65536):
+                        writer.write(data)
+                        await writer.drain()
+                finally:
+                    writer.close()
+
+
+            async def handle(client_reader, client_writer):
+                try:
+                    host_reader, host_writer = await asyncio.open_connection(HOST, PORT, ssl=tls_context())
+                except (OSError, ssl.SSLError) as error:
+                    print(f'relay: host agent unreachable at {HOST}:{PORT}: {error}', file=sys.stderr)
+                    client_writer.close()
+                    return
+                await asyncio.gather(
+                    pipe(client_reader, host_writer), pipe(host_reader, client_writer), return_exceptions=True
+                )
+
+
+            async def main():
+                if os.path.exists(SOCKET):
+                    os.unlink(SOCKET)
+                server = await asyncio.start_unix_server(handle, SOCKET)
+                os.chmod(SOCKET, 0o600)
+                async with server:
+                    await server.serve_forever()
+
+
+            asyncio.run(main())
+      startup:
+        - command: |
+            set -eu
+            install -d -m 700 "$HOME/.ssh"
+            touch "$HOME/.ssh/config"
+            if ! grep -qx 'IdentityAgent ~/.ssh/agent.sock' "$HOME/.ssh/config"; then
+              printf 'IdentityAgent ~/.ssh/agent.sock\n%s\n' "$(cat "$HOME/.ssh/config")" >"$HOME/.ssh/config"
+            fi
+            [ -s /mnt/sbx/scoped-ssh-agent/client.key ] ||
+              echo "scoped-ssh-agent kit: /mnt/sbx/scoped-ssh-agent is empty; ssh needs host/start-agent.sh in lifecycle.initialize" >&2
+          description: Point ssh at this setup's relayed agent
+        - command: [sh, -c, 'exec python3 /usr/local/share/sbx-scoped-ssh-agent/relay.py "$HOME/.ssh/agent.sock" host.docker.internal ${{ kit.args.hostPort }} /mnt/sbx/scoped-ssh-agent']
+          background: true
+          description: Relay the agent socket to the host over TLS
+
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config:
+      content: |
+        ## SSH keys
+
+        ssh uses an agent on the user's host through a relay (`IdentityAgent
+        ~/.ssh/agent.sock` in `~/.ssh/config`). It holds only the keys meant for
+        this sandbox; no private key is in the sandbox. If ssh finds no key, the
+        relay or the agent on the host is down. That can't be fixed inside the
+        sandbox: tell the user to run `sbx env run` again.

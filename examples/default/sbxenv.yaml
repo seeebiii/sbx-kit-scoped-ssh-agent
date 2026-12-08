@@ -1,0 +1,21 @@
+# One setup with its own ssh-agent. Give every setup its own port and only the keys it needs.
+# Turn off sbx's own agent forwarding once: sbx settings set ssh.agentForwardingEnabled false
+schemaVersion: "1"
+agent: claude
+workspace: ./
+args:
+  ssh_agent_port:
+    default: "19101"
+    description: Host port for this setup's agent relay; unique per setup
+kits:
+  - source: ../sbx-kit-scoped-ssh-agent # or git+https://github.com/seeebiii/sbx-kit-scoped-ssh-agent?ref=v0.1.0
+    args:
+      hostPort: "${{ env.args.ssh_agent_port }}"
+additionalWorkspaces:
+  - path: "${{ env.fileDir }}/.sbx/scoped-ssh-agent"
+    target: /mnt/sbx/scoped-ssh-agent
+    readOnly: true
+lifecycle:
+  initialize:
+    - name: Start this setup's ssh-agent
+      command: sh ../sbx-kit-scoped-ssh-agent/host/start-agent.sh ${{ env.args.ssh_agent_port }} ~/.ssh/id_ed25519
