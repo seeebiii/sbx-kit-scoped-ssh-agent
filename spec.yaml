@@ -7,7 +7,7 @@ description: >-
   Gives each sandbox setup its own scoped ssh-agent on the host that holds
   only the keys of this setup. ssh in the sandbox uses it through a TLS relay
   that accepts only this setup's client certificate.
-version: "0.1.0"
+version: "1.0.0"
 
 args:
   hostPort:

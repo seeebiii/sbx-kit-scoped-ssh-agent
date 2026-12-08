@@ -8,7 +8,7 @@ args:
     default: "19101"
     description: Host port for this setup's agent relay; unique per setup
 kits:
-  - source: ../sbx-kit-scoped-ssh-agent # or git+https://github.com/seeebiii/sbx-kit-scoped-ssh-agent?ref=v0.1.0
+  - source: ../sbx-kit-scoped-ssh-agent # or git+https://github.com/seeebiii/sbx-kit-scoped-ssh-agent?ref=v1.0.0
     args:
       hostPort: "${{ env.args.ssh_agent_port }}"
 additionalWorkspaces:

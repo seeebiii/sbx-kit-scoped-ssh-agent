@@ -144,7 +144,7 @@ the kit, pinned to a release:
 
 ```yaml
 kits:
-  - source: git+https://github.com/seeebiii/sbx-kit-scoped-ssh-agent?ref=v0.1.0
+  - source: git+https://github.com/seeebiii/sbx-kit-scoped-ssh-agent?ref=v1.0.0
     args:
       hostPort: "19101"
 ```
